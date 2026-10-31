@@ -9,12 +9,19 @@ const db = new sqlite3.Database('./vendas.db', (erro) => {
 });
 
 db.run(`
-    
     CREATE TABLE IF NOT EXISTS clientes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         nome TEXT NOT NULL,
         email TEXT NOT NULL,
         telefone TEXT
+    )
+`);
+db.run(`
+    CREATE TABLE IF NOT EXISTS usuarios (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nome TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        senha TEXT NOT NULL
     )
 `);
 db.run(`

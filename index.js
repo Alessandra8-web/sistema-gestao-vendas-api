@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const bcrypt = require('bcrypt');
 const db = require('./database');
 const app = express();
 const PORT = 3000;
@@ -12,6 +13,76 @@ app.get('/', (req, res) => {
         mensagem: 'API do Sistema de Gestão de Vendas Online funcionando!'
     });
 });
+
+// Cadastrar usuário com senha protegida por hash
+app.post('/usuarios', async (req, res) => {
+    const { nome, email, senha } = req.body;
+
+    if (!nome || !email || !senha) {
+        return res.status(400).json({
+            erro: 'Nome, e-mail e senha são obrigatórios.'
+        });
+    }
+
+    try {
+        const senhaHash = await bcrypt.hash(senha, 10);
+        const sql = `INSERT INTO usuarios (nome, email, senha) VALUES (?, ?, ?)`;
+
+        db.run(sql, [nome, email, senhaHash], function (erro) {
+            if (erro) {
+                if (erro.code === 'SQLITE_CONSTRAINT') {
+                    return res.status(409).json({
+                        erro: 'E-mail já cadastrado.'
+                    });
+                }
+
+                return res.status(500).json({
+                    erro: 'Erro ao cadastrar usuário.'
+                });
+            }
+
+            res.status(201).json({
+                mensagem: 'Usuário cadastrado com sucesso!',
+                usuario: { id: this.lastID, nome, email }
+            });
+        });
+    } catch (erro) {
+        res.status(500).json({
+            erro: 'Erro ao proteger a senha do usuário.'
+        });
+    }
+});
+
+// Validar credenciais de acesso
+app.post('/login', (req, res) => {
+    const { email, senha } = req.body;
+
+    if (!email || !senha) {
+        return res.status(400).json({
+            erro: 'E-mail e senha são obrigatórios.'
+        });
+    }
+
+    db.get(`SELECT * FROM usuarios WHERE email = ?`, [email], async (erro, usuario) => {
+        if (erro) {
+            return res.status(500).json({
+                erro: 'Erro ao realizar login.'
+            });
+        }
+
+        if (!usuario || !(await bcrypt.compare(senha, usuario.senha))) {
+            return res.status(401).json({
+                erro: 'E-mail ou senha inválidos.'
+            });
+        }
+
+        res.json({
+            mensagem: 'Login realizado com sucesso!',
+            usuario: { id: usuario.id, nome: usuario.nome, email: usuario.email }
+        });
+    });
+});
+
 app.post('/clientes', (req, res) => {
     const { nome, email, telefone } = req.body;
 
