@@ -1,18 +1,169 @@
+require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
 const db = require('./database');
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
-app.use(cors());
+app.use(cors({
+    origin: [
+        'http://127.0.0.1:8080',
+        'http://localhost:8080',
+        process.env.FRONTEND_URL
+    ].filter(Boolean)
+}));
 app.use(express.json());
+// Middleware de autenticação
+function autenticarToken(req, res, next) {
+    const authorization = req.headers.authorization;
+    const partes = authorization?.split(' ');
 
+    if (!partes || partes.length !== 2 ||
+        partes[0] !== 'Bearer' || !partes[1]) {
+        return res.status(401).json({
+            mensagem: 'Token de acesso não informado ou inválido.'
+        });
+    }
+
+    const token = partes[1];
+
+    try {
+        const usuario = jwt.verify(
+            token,
+            process.env.JWT_SECRET,
+            { algorithms: ['HS256'] }
+        );
+
+        req.usuario = usuario;
+        next();
+
+    } catch (erro) {
+        return res.status(401).json({
+            mensagem: 'Token inválido ou expirado.'
+        });
+    }
+}
+// Cadastro de usuários
+app.post('/usuarios', autenticarToken, async (req, res) => {
+    const { nome, email, senha } = req.body;
+
+    if (!nome || !email || !senha) {
+        return res.status(400).json({
+            mensagem: 'Preencha todos os campos obrigatórios.'
+        });
+    }
+
+    if (typeof senha !== 'string' || senha.length < 8 ||
+        Buffer.byteLength(senha, 'utf8') > 72) {
+        return res.status(400).json({
+            mensagem: 'A senha deve ter pelo menos 8 caracteres e no máximo 72 bytes.'
+        });
+    }
+
+    try {
+        const senhaHash = await bcrypt.hash(senha, 10);
+
+        const sql = `
+            INSERT INTO usuarios (nome, email, senha)
+            VALUES (?, ?, ?)
+        `;
+
+        db.run(sql, [nome, email, senhaHash], function (erro) {
+            if (erro) {
+                if (erro.code === 'SQLITE_CONSTRAINT' &&
+                    erro.message.includes('usuarios.email')) {
+                    return res.status(409).json({
+                        mensagem: 'Este e-mail já está cadastrado.'
+                    });
+                }
+
+                return res.status(500).json({
+                    mensagem: 'Erro ao cadastrar usuário.'
+                });
+            }
+
+            res.status(201).json({
+                mensagem: 'Usuário cadastrado com sucesso!',
+                id: this.lastID
+            });
+        });
+
+    } catch (erro) {
+        res.status(500).json({
+            mensagem: 'Erro ao processar o cadastro.'
+        });
+    }
+});
+// Login de usuários
+app.post('/login', (req, res) => {
+    const { email, senha } = req.body || {};
+
+    if (typeof email !== 'string' || !email.trim() ||
+        typeof senha !== 'string' || !senha ||
+        Buffer.byteLength(senha, 'utf8') > 72) {
+        return res.status(400).json({
+            mensagem: 'Informe um e-mail e uma senha válidos.'
+        });
+    }
+
+    const sql = 'SELECT * FROM usuarios WHERE email = ?';
+
+    db.get(sql, [email], async (erro, usuario) => {
+        if (erro) {
+            return res.status(500).json({
+                mensagem: 'Erro ao realizar login.'
+            });
+        }
+
+        if (!usuario) {
+            return res.status(401).json({
+                mensagem: 'E-mail ou senha incorretos.'
+            });
+        }
+
+        try {
+            const senhaValida = await bcrypt.compare(
+                senha, usuario.senha
+            );
+
+            if (!senhaValida) {
+                return res.status(401).json({
+                    mensagem: 'E-mail ou senha incorretos.'
+                });
+            }
+
+            const token = jwt.sign(
+                { id: usuario.id },
+                process.env.JWT_SECRET,
+                { algorithm: 'HS256', expiresIn: '2h' }
+            );
+
+            res.status(200).json({
+                mensagem: 'Login realizado com sucesso!',
+                token: token,
+                usuario: {
+                    id: usuario.id,
+                    nome: usuario.nome,
+                    email: usuario.email
+                }
+            });
+
+        } catch (erro) {
+            res.status(500).json({
+                mensagem: 'Erro ao verificar a senha.'
+            });
+        }
+    });
+});
 app.get('/', (req, res) => {
     res.json({
         mensagem: 'API do Sistema de Gestão de Vendas Online funcionando!'
     });
 });
-app.post('/clientes', (req, res) => {
+app.post('/clientes', autenticarToken, (req, res) => {
     const { nome, email, telefone } = req.body;
 
     if (!nome || !email) {
@@ -45,7 +196,7 @@ app.post('/clientes', (req, res) => {
     });
 });
 // Listar todos os clientes
-app.get('/clientes', (req, res) => {
+app.get('/clientes', autenticarToken, (req, res) => {
     const sql = `SELECT * FROM clientes`;
 
     db.all(sql, [], (erro, clientes) => {
@@ -59,7 +210,7 @@ app.get('/clientes', (req, res) => {
     });
 });
 // Cadastrar produto
-app.post('/produtos', (req, res) => {
+app.post('/produtos', autenticarToken, (req, res) => {
     const { nome, descricao, preco, estoque } = req.body;
 
     if (!nome || preco === undefined || estoque === undefined) {
@@ -93,7 +244,7 @@ app.post('/produtos', (req, res) => {
     });
 });
 // Listar todos os produtos
-app.get('/produtos', (req, res) => {
+app.get('/produtos', autenticarToken, (req, res) => {
     const sql = `SELECT * FROM produtos`;
 
     db.all(sql, [], (erro, produtos) => {
@@ -107,7 +258,7 @@ app.get('/produtos', (req, res) => {
     });
 });
 // Cadastrar um novo pedido
-app.post('/pedidos', (req, res) => {
+app.post('/pedidos', autenticarToken, (req, res) => {
     const { cliente_id, produto_id, quantidade, forma_pagamento } = req.body;
 
     // Buscar o produto para calcular o valor total
@@ -163,8 +314,11 @@ app.post('/pedidos', (req, res) => {
     );
 });
 // Listar todos os pedidos
-app.get('/pedidos', (req, res) => {
-    const sql = `
+app.get('/pedidos', autenticarToken, (req, res) => {
+    const { inicio, fim } = req.query;
+    const parametros = [];
+
+    let sql = `
         SELECT
             pedidos.id,
             clientes.nome AS cliente,
@@ -177,10 +331,16 @@ app.get('/pedidos', (req, res) => {
         FROM pedidos
         INNER JOIN clientes ON clientes.id = pedidos.cliente_id
         INNER JOIN produtos ON produtos.id = pedidos.produto_id
-        ORDER BY pedidos.id DESC
-    `;
+        `;
 
-    db.all(sql, [], (erro, pedidos) => {
+    if (inicio && fim) {
+        sql += ` WHERE DATE(pedidos.data_pedido) BETWEEN DATE(?) AND DATE(?)`;
+        parametros.push(inicio, fim);
+    }
+
+    sql += ` ORDER BY pedidos.id DESC`;
+
+    db.all(sql, parametros, (erro, pedidos) => {
         if (erro) {
             return res.status(500).json({
                 erro: 'Erro ao listar pedidos.'
@@ -191,7 +351,7 @@ app.get('/pedidos', (req, res) => {
     });
 });
 // Confirmar pagamento de um pedido
-app.put('/pedidos/:id/pagamento', (req, res) => {
+app.put('/pedidos/:id/pagamento', autenticarToken, (req, res) => {
     const id = req.params.id;
 
     const sql = `
@@ -221,7 +381,7 @@ app.put('/pedidos/:id/pagamento', (req, res) => {
     });
 });
 // Relatório geral de vendas
-app.get('/relatorios/vendas', (req, res) => {
+app.get('/relatorios/vendas', autenticarToken, (req, res) => {
     const sql = `
         SELECT
             COUNT(*) AS total_pedidos,
@@ -241,7 +401,7 @@ app.get('/relatorios/vendas', (req, res) => {
     });
 });
 // Relatório de vendas por período
-app.get('/relatorios/vendas/periodo', (req, res) => {
+app.get('/relatorios/vendas/periodo', autenticarToken, (req, res) => {
     const { inicio, fim } = req.query;
 
     if (!inicio || !fim) {
