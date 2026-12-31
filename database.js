@@ -7,7 +7,7 @@ const db = new sqlite3.Database(process.env.DB_PATH || './vendas.db', (erro) => 
         console.log('Banco de dados conectado com sucesso!');
     }
 });
-
+db.serialize();
 db.run(`
     
     CREATE TABLE IF NOT EXISTS clientes (
@@ -75,6 +75,36 @@ db.run(`
         );
     } catch (erro) {
         console.error("Erro ao preparar usuário inicial:", erro);
+    }
+});
+// Controle automático de estoque ao registrar pedidos
+db.run(`
+    CREATE TRIGGER IF NOT EXISTS controlar_estoque_pedido
+    BEFORE INSERT ON pedidos
+    FOR EACH ROW
+    BEGIN
+        SELECT CASE
+            WHEN NEW.quantidade <= 0
+                OR typeof(NEW.quantidade) != 'integer'
+            THEN RAISE(ABORT, 'Quantidade invalida')
+        END;
+
+        UPDATE produtos
+        SET estoque = estoque - NEW.quantidade
+        WHERE id = NEW.produto_id
+          AND estoque >= NEW.quantidade;
+
+        SELECT CASE
+            WHEN changes() = 0
+            THEN RAISE(ABORT, 'Estoque insuficiente')
+        END;
+    END;
+`, (erro) => {
+    if (erro) {
+        console.error('Erro ao criar controle de estoque:', erro.message);
+        process.exit(1);
+    } else {
+        console.log('Controle de estoque configurado com sucesso!');
     }
 });
 module.exports = db;

@@ -260,24 +260,44 @@ app.get('/produtos', autenticarToken, (req, res) => {
 // Cadastrar um novo pedido
 app.post('/pedidos', autenticarToken, (req, res) => {
     const { cliente_id, produto_id, quantidade, forma_pagamento } = req.body;
-
+    if (!Number.isInteger(Number(quantidade)) || Number(quantidade) <= 0) {
+        return res.status(400).json({
+            erro: 'A quantidade deve ser um número inteiro maior que zero.'
+        });
+    }
     // Buscar o produto para calcular o valor total
     db.get(
         `SELECT * FROM produtos WHERE id = ?`,
         [produto_id],
         (erro, produto) => {
             if (erro) {
-                return res.status(500).json({
-                    erro: 'Erro ao buscar produto.'
-                });
-            }
+    if (erro.message.includes('Estoque insuficiente')) {
+        return res.status(400).json({
+            erro: 'Estoque insuficiente para realizar o pedido.'
+        });
+    }
+
+    if (erro.message.includes('Quantidade invalida')) {
+        return res.status(400).json({
+            erro: 'Quantidade inválida.'
+        });
+    }
+
+    return res.status(500).json({
+        erro: 'Erro ao cadastrar pedido.'
+    });
+}
 
             if (!produto) {
                 return res.status(404).json({
                     erro: 'Produto não encontrado.'
                 });
             }
-
+            if (Number(quantidade) > produto.estoque) {
+                return res.status(400).json({
+                    erro: `Estoque insuficiente. Existem apenas ${produto.estoque} unidades disponíveis.`
+                });
+            }
             const valor_total = produto.preco * quantidade;
 
             const sql = `
@@ -436,6 +456,17 @@ app.get('/relatorios/vendas/periodo', autenticarToken, (req, res) => {
     });
 });
 
-app.listen(PORT, () => {
-    console.log(`Servidor rodando em http://localhost:${PORT}`);
-});
+db.get(
+    "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+    ['controlar_estoque_pedido'],
+    (erro, trigger) => {
+        if (erro || !trigger) {
+            console.error('Falha na configuração do controle de estoque.');
+            process.exit(1);
+        }
+
+        app.listen(PORT, () => {
+            console.log(`Servidor rodando em http://localhost:${PORT}`);
+        });
+    }
+);
